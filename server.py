@@ -37,7 +37,7 @@ import pyttsx3
 import numpy as np
 
 
-DIFY_API_KEY = os.environ.get("DIFY_API_KEY", "app-NValkQCPjBWFz4ObDFGVAhqv")
+DIFY_API_KEY = os.environ.get("DIFY_API_KEY", "")
 DIFY_API_URL = os.environ.get("DIFY_API_URL", "https://api.dify.ai/v1/chat-messages")
 
 SAMPLE_RATE = 16000
