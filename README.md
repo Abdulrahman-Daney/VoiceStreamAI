@@ -30,7 +30,7 @@ This application creates a complete voice AI pipeline:
 ├── server.py         # FastAPI server with WebSocket support
 ├── client.py         # Python client for mic capture & playback
 ├── requirements.txt  # Python dependencies
-└── replit.md         # This documentation
+└── README.md         # This documentation
 ```
 
 ## Setup Instructions

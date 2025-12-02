@@ -37,7 +37,7 @@ import pyttsx3
 import numpy as np
 
 
-DIFY_API_KEY = os.environ.get("DIFY_API_KEY", "")
+DIFY_API_KEY = os.environ.get("DIFY_API_KEY", "app-NValkQCPjBWFz4ObDFGVAhqv")
 DIFY_API_URL = os.environ.get("DIFY_API_URL", "https://api.dify.ai/v1/chat-messages")
 
 SAMPLE_RATE = 16000
@@ -186,17 +186,22 @@ class AudioTranscriber:
 
 
 class TTSEngine:
-    """Text-to-Speech engine using pyttsx3."""
+    """Text-to-Speech engine using pyttsx3 with timeout protection."""
+    
+    TTS_TIMEOUT = 10  # seconds
     
     def __init__(self):
         self.engine = None
         self._initialized = False
+        self._init_failed = False
         self._lock = asyncio.Lock()
     
     def _init_engine(self):
         """Initialize the TTS engine (called in thread)."""
         if self._initialized:
             return True
+        if self._init_failed:
+            return False
         try:
             self.engine = pyttsx3.init()
             self.engine.setProperty('rate', 150)
@@ -208,6 +213,7 @@ class TTSEngine:
             return True
         except Exception as e:
             print(f"TTS initialization error: {e}")
+            self._init_failed = True
             self._initialized = False
             return False
     
@@ -232,27 +238,43 @@ class TTSEngine:
             self.engine.save_to_file(text, temp_path)
             self.engine.runAndWait()
             
-            with open(temp_path, 'rb') as f:
-                audio_bytes = f.read()
-            
-            os.unlink(temp_path)
-            return audio_bytes
+            if os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:
+                with open(temp_path, 'rb') as f:
+                    audio_bytes = f.read()
+                os.unlink(temp_path)
+                return audio_bytes
+            return None
         except Exception as e:
             print(f"TTS error: {e}")
             return None
     
-    async def text_to_speech(self, text: str) -> Optional[bytes]:
+    async def text_to_speech(self, text: str, timeout: float = None) -> Optional[bytes]:
         """
-        Async wrapper to convert text to speech.
+        Async wrapper to convert text to speech with timeout.
         
         Args:
             text: Text to convert to speech
+            timeout: Timeout in seconds (defaults to TTS_TIMEOUT)
             
         Returns:
-            Audio bytes, or None on error
+            Audio bytes, or None on error/timeout
         """
+        if timeout is None:
+            timeout = self.TTS_TIMEOUT
+            
         async with self._lock:
-            return await asyncio.to_thread(self._generate_audio_sync, text)
+            try:
+                return await asyncio.wait_for(
+                    asyncio.to_thread(self._generate_audio_sync, text),
+                    timeout=timeout
+                )
+            except asyncio.TimeoutError:
+                print(f"TTS timed out after {timeout}s")
+                self._init_failed = True
+                return None
+            except Exception as e:
+                print(f"TTS async error: {e}")
+                return None
 
 
 dify_client = DifyClient(DIFY_API_KEY, DIFY_API_URL)

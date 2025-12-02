@@ -2,7 +2,7 @@
 Voice AI Assistant - Client Script
 ===================================
 This client captures audio from the microphone, sends it to the server,
-and plays back the AI response audio.
+and plays back the AI response audio using local TTS.
 
 Features:
 ---------
@@ -10,7 +10,7 @@ Features:
 - Voice activity detection (silence detection)
 - WebSocket communication with the server
 - Live transcription display
-- Audio playback of responses (if TTS enabled)
+- Local TTS audio playback using pyttsx3
 - Error handling and reconnection logic
 
 Usage:
@@ -29,7 +29,7 @@ Data Flow:
 1. User speaks into microphone
 2. Audio captured and sent to server via WebSocket
 3. Server transcribes audio, sends to LLM, returns response
-4. Client displays response and optionally plays TTS audio
+4. Client speaks the response using local TTS engine
 """
 
 import sys
@@ -61,6 +61,13 @@ except ImportError:
     print("Error: numpy not installed. Please install it with: pip install numpy")
     sys.exit(1)
 
+try:
+    import pyttsx3
+    TTS_AVAILABLE = True
+except ImportError:
+    print("Warning: pyttsx3 not installed. TTS will be disabled.")
+    TTS_AVAILABLE = False
+
 
 CHUNK = 1024
 FORMAT = pyaudio.paInt16
@@ -72,6 +79,62 @@ SILENCE_DURATION = 1.5
 MIN_RECORDING_DURATION = 0.5
 
 DEFAULT_SERVER_URL = "ws://localhost:5000/ws/voice"
+
+
+class LocalTTSEngine:
+    """Local Text-to-Speech engine using pyttsx3."""
+    
+    def __init__(self):
+        self.engine = None
+        self._initialized = False
+        self._lock = threading.Lock()
+        self._init_engine()
+    
+    def _init_engine(self):
+        """Initialize the TTS engine."""
+        if not TTS_AVAILABLE:
+            return
+        try:
+            self.engine = pyttsx3.init()
+            self.engine.setProperty('rate', 150)
+            self.engine.setProperty('volume', 0.9)
+            voices = self.engine.getProperty('voices')
+            if voices:
+                self.engine.setProperty('voice', voices[0].id)
+            self._initialized = True
+            print("   TTS Engine: Initialized")
+        except Exception as e:
+            print(f"   TTS Engine: Failed to initialize ({e})")
+            self._initialized = False
+    
+    def speak(self, text: str):
+        """
+        Speak the given text.
+        
+        Args:
+            text: Text to speak
+        """
+        if not self._initialized or not self.engine:
+            return
+        
+        with self._lock:
+            try:
+                self.engine.say(text)
+                self.engine.runAndWait()
+            except Exception as e:
+                print(f"TTS error: {e}")
+    
+    def speak_async(self, text: str):
+        """
+        Speak the given text in a background thread.
+        
+        Args:
+            text: Text to speak
+        """
+        if not self._initialized:
+            return
+        thread = threading.Thread(target=self.speak, args=(text,), daemon=True)
+        thread.start()
 
 
 class AudioRecorder:
@@ -228,11 +291,13 @@ class AudioRecorder:
 class VoiceAssistantClient:
     """WebSocket client for the Voice AI Assistant."""
     
-    def __init__(self, server_url: str = DEFAULT_SERVER_URL):
+    def __init__(self, server_url: str = DEFAULT_SERVER_URL, enable_tts: bool = True):
         self.server_url = server_url
         self.websocket = None
         self.is_connected = False
         self.recorder = AudioRecorder()
+        self.tts = LocalTTSEngine() if enable_tts and TTS_AVAILABLE else None
+        self.enable_tts = enable_tts and TTS_AVAILABLE
         self.running = True
         self.reconnect_delay = 1
         self.max_reconnect_delay = 30
@@ -302,7 +367,10 @@ class VoiceAssistantClient:
                     "data": encoded
                 }))
             
-            await self.websocket.send(json.dumps({"type": "end_audio"}))
+            await self.websocket.send(json.dumps({
+                "type": "end_audio",
+                "enable_tts": False
+            }))
             print("📤 Audio sent to server")
             
         except Exception as e:
@@ -323,7 +391,8 @@ class VoiceAssistantClient:
         try:
             await self.websocket.send(json.dumps({
                 "type": "text",
-                "data": text
+                "data": text,
+                "enable_tts": False
             }))
             print(f"📤 Text sent: {text}")
             
@@ -365,6 +434,11 @@ class VoiceAssistantClient:
                     
                     if success:
                         print(f"\n🤖 Assistant: {response_text}")
+                        if self.enable_tts and self.tts:
+                            print("🔊 Speaking response...")
+                            await asyncio.get_event_loop().run_in_executor(
+                                None, self.tts.speak, response_text
+                            )
                     else:
                         print(f"\n⚠️  Assistant: {response_text}")
                     
@@ -377,6 +451,9 @@ class VoiceAssistantClient:
                     print("🔄 Conversation reset")
                     
                 elif msg_type == "audio_received":
+                    pass
+                    
+                elif msg_type == "audio_response":
                     pass
                     
                 elif msg_type == "pong":
@@ -482,6 +559,11 @@ def main():
         help=f"WebSocket server URL (default: {DEFAULT_SERVER_URL})"
     )
     parser.add_argument(
+        "--no-tts",
+        action="store_true",
+        help="Disable text-to-speech output"
+    )
+    parser.add_argument(
         "--calibrate",
         action="store_true",
         help="Run microphone calibration only"
@@ -490,9 +572,13 @@ def main():
     args = parser.parse_args()
     
     print("\n🎙️  Voice AI Assistant Client")
-    print(f"📡 Server: {args.server_url}\n")
+    print(f"📡 Server: {args.server_url}")
+    print(f"🔊 TTS: {'Disabled' if args.no_tts else 'Enabled'}\n")
     
-    client = VoiceAssistantClient(server_url=args.server_url)
+    client = VoiceAssistantClient(
+        server_url=args.server_url,
+        enable_tts=not args.no_tts
+    )
     
     if args.calibrate:
         client.recorder.calibrate_silence_threshold()
