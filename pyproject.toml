@@ -1,0 +1,16 @@
+[project]
+name = "repl-nix-workspace"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.123.0",
+    "numpy>=2.3.5",
+    "pyaudio>=0.2.14",
+    "python-multipart>=0.0.20",
+    "pyttsx3>=2.99",
+    "requests>=2.32.5",
+    "speechrecognition>=3.14.4",
+    "uvicorn>=0.38.0",
+    "websockets>=15.0.1",
+]
